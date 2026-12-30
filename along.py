@@ -7,7 +7,10 @@ CALM,WIDE=2.0,1.7     # a small WIDE follows curls closely; a large one cuts acr
 FAR,LEAN=2.5,.5       # where noise hides the direction, look this much wider, and trust that this much
 DARK=6.0              # brightness (0-255) added before comparing shades by ratio, so grain in near-black counts little
 ALONG,ACROSS,STOP=18.0,2.0,35.0
+THIN=3.0              # how far (0-255) a thin line stands out from what is beside it
+CROWD=.70             # share of sloping ground from which lines count as many, not single
 MOST=3.0              # noise is weak: a difference up to this (0-255) is evened out, one twice as large is drawing and stays
+STRONG,ROUNDS,SLOW=20.0,4,12.0    # where lines run steadily: the same limit, passes, and how wide (pixels) a change must be to count as shading
 def heading(g,near,wide):
     """The direction the drawing runs in at each pixel. Every slope counts about the same, so noise can't turn it."""
     q=B(g,near);x,y=(cv2.Sobel(q,cv2.CV_32F,*o)/8 for o in((1,0),(0,1)));k=1/(np.sqrt(x*x+y*y)+CALM);x,y=x*k,y*k
@@ -31,16 +34,40 @@ def average(a,T,size,stop=None,step=1.5):
                 d=m/(np.sqrt((m**2).sum(2))[...,None]+1e-6)
         return total/n
     return np.concatenate(list(core.in_order(strip,range(0,h,48),4)))
-def noise_along(a,rounds=2):
-    """What has to be added to `a` to take the noise out along its lines. Noise lies over several lines side by side and a
+def correction(a,rounds):
+    """What has to be added to `a` to even it out along its lines. Noise lies over several lines side by side and a
     line is thin, so the correction is averaged across them: noise goes, single lines cancel out and stay."""
     a=a.astype(np.float32);b=a
     for _ in range(rounds):
         T,sure=heading(core.luma(b).astype(np.float32),1.0,WIDE);c=average(b,T,2.5).astype(np.float32)
         D=average((average(c,T,ALONG,STOP)-c).astype(np.float32),np.dstack([-T[...,1],T[...,0]]),ACROSS)
         b=(b+D*np.clip((sure-SURE)/.2,0,1)[...,None]).astype(np.float32)
-    D=b-a
-    return D*np.clip(2-np.abs(D).max(2,keepdims=True)/MOST,0,1)
+    return b-a
+def limited(D,most):
+    return D*np.clip(2-np.abs(D).max(2,keepdims=True)/most,0,1)
+def steady(a):
+    """0-1: where lines lie close and run the same way. Along those, noise can be told from drawing much better."""
+    q=B(core.luma(a).astype(np.float32),1.);x,y=(cv2.Sobel(q,cv2.CV_32F,*o)/8 for o in((1,0),(0,1)));k=1/(np.sqrt(x*x+y*y)+CALM);x,y=x*k,y*k
+    xx,xy,yy=(B(v,5) for v in(x*x,x*y,y*y));n=xx+yy
+    return (np.clip((np.sqrt((xx-yy)**2+4*xy*xy)/(n+.02)-.45)/.2,0,1)*np.clip((n-.12)/.12,0,1)).astype(np.float32)
+def single(a):
+    """0-1: where lines stand on their own on plain ground, not among many others."""
+    x,y=(cv2.Sobel(B(core.luma(a).astype(np.float32),1.3),cv2.CV_32F,*o)/8 for o in((1,0),(0,1)))
+    return 1-np.clip((B((np.hypot(x,y)>1.2).astype(np.float32),7)-CROWD)/.2,0,1)
+def noise_along(a,where):
+    """The correction for the whole picture: at most a weak one, and a stronger one where lines run steadily (`where`)."""
+    from bumps import without_bumps
+    D=limited(correction(a,2),MOST)
+    if where.max()<=0:return D
+    u=without_bumps(a,where);E=(u+correction(u,ROUNDS)-a).astype(np.float32)
+    E-=B(E,SLOW)                                                        # what changes slowly is shading, not noise
+    w=where[...,None];D=(D*(1-w)+limited(E,STRONG)*w).astype(np.float32)
+    T,sure=heading(core.luma(B(a,.5)).astype(np.float32),1.0,WIDE)       # must not flicker along a line, or thin ones look dotted
+    D=(D+(average(D,T,2.0,step=1.0)-D)*np.clip((sure-SURE)/.2,0,1)[...,None]).astype(np.float32)
+    # a thin line is corrected like the ground beside it, or it would wear away with the noise
+    g=B(core.luma(a),.5).astype(np.float32);k=cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(5,5))
+    thin=np.clip((np.maximum(cv2.morphologyEx(g,cv2.MORPH_CLOSE,k)-g,g-cv2.morphologyEx(g,cv2.MORPH_OPEN,k))-THIN)/THIN,0,1)*single(a)
+    return D+(average(D,np.dstack([-T[...,1],T[...,0]]),2.0,step=1.0)-D)*thin[...,None]
 def lines_back(original,a,least=.01,most=.45):
     """Fine lines the cleaning flattened come back from the original: averaged along their direction, so noise cancels out,
     and as brightness only, so all colour stays that of the cleaned picture."""

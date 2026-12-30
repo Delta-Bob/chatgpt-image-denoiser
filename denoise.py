@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 import picture_core as core
-from along import lines_back, noise_along
+from along import lines_back, noise_along, steady
 from freckles import freckles
 from print_dots import dots_back
 
@@ -54,16 +54,18 @@ def photo_score(rgb, cleaned):
     return float(core.white_level(core.luma(rgb.astype(np.float32))) / max((slope < 0.15).mean(), 0.01) * soft)
 
 
-def keep_detail(original, cleaned, textured=None):
+def keep_detail(original, cleaned, textured=None, gentle=False):
     """Take the last noise out along the drawing's lines, and put back every detail the cleaning lost.
-    `textured` is the picture before flat colour was evened out: crowded spots get their fine texture from it."""
+    `textured` is the picture before flat colour was evened out: crowded spots get their fine texture from it.
+    `gentle` leaves out the stronger cleaning along steady lines."""
     a = freckles(original, cleaned)
-    noise = noise_along(a)
+    where = steady(a) * (not gentle)
+    noise = noise_along(a, where)
     if textured is not None:
         x, y = (cv2.Sobel(core.blur(core.luma(a), 1.3), cv2.CV_32F, *o) / 8 for o in ((1, 0), (0, 1)))
         crowded = np.clip((core.blur((np.hypot(x, y) > 1.2).astype(np.float32), 7) - 0.6) / 0.2, 0, 1)      # lines close together
         lost = textured - a
-        a = a + (lost - core.blur(lost, 2.5)) * crowded[..., None]
+        a = a + (lost - core.blur(lost, 2.5)) * (crowded * (1 - where))[..., None]
     return dots_back(original, lines_back(original, a + noise))
 
 
@@ -71,6 +73,7 @@ def main():
     p = argparse.ArgumentParser(description="Remove the noise from a picture and keep its detail.")
     p.add_argument("file", type=Path)
     p.add_argument("--photo", type=int, choices=(0, 1), help="1 = treat as a photo, 0 = as a drawing (default: decide by itself)")
+    p.add_argument("--gentle", action="store_true", help="clean less along lines, if paint or other soft detail got lost there")
     p.add_argument("-o", "--output", type=Path, help="name of the result (default: picture-denoised.png)")
     p.add_argument("--overwrite", action="store_true", help="replace the result if it is already there")
     p.add_argument("--again", action="store_true", help="clean a picture that was already cleaned")
@@ -92,9 +95,9 @@ def main():
     photo = photo_score(rgb, base) > PHOTO if a.photo is None else bool(a.photo)
     if photo:       # the flattening for drawings would wipe out fine texture; half the cleaning takes the grain and leaves it
         print("cleaning gently, to keep its fine texture (--photo 0 cleans more)")
-        base = keep_detail(rgb, core.clean(rgb, 0.6, 1.0, True)[0])
+        base = keep_detail(rgb, core.clean(rgb, 0.6, 1.0, True)[0], gentle=a.gentle)
     else:
-        base = keep_detail(rgb, even_out(base), base)
+        base = keep_detail(rgb, even_out(base), base, a.gentle)
     out = Image.fromarray(np.concatenate([to_8bit(base[y:y + 128], y, 1) for y in range(0, len(base), 128)]))   # in strips, to save memory
     if im.getchannel("A").getextrema()[0] < 255:
         out.putalpha(im.getchannel("A"))
