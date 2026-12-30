@@ -1,8 +1,8 @@
 """Keep printed dot patterns (halftone, screentone) that grain cleaning takes for grain where they are faint.
 
-    dots_back(original, cleaned, hair)
+    dots_back(original, cleaned)
 
-Such a pattern repeats evenly in two directions at right angles. Grain doesn't repeat; lines, knitting and hair hardly
+Such a pattern repeats evenly in two directions at right angles. Grain doesn't repeat; lines and weaves hardly
 ever do so in both directions at one spot. Image generators leave a faint even grid of their own, but cleaning removes
 that, so only a pattern still clear in parts of the cleaned picture counts. Pictures without one come back unchanged.
 """
@@ -53,8 +53,8 @@ def find_dots(g):
     return around(both > max(COMMON, both.max() / 4), np.maximum) & DOTS
 
 
-def dots_back(original, cleaned, hair=None):
-    """`cleaned` with the dots it lost, except in `hair` (0-1), whose strands were evened on purpose."""
+def dots_back(original, cleaned):
+    """`cleaned` with the dots it lost."""
     if min(cleaned.shape[:2]) < 2 * N:
         return cleaned
     where = find_dots(cleaned.astype(np.float32) @ LUM)
@@ -70,6 +70,4 @@ def dots_back(original, cleaned, hair=None):
         for j, s in enumerate(np.fft.irfft2(f, s=(N, N)) * WINDOW):
             back[i * HOP:i * HOP + N, j * HOP:j * HOP + N] += s
     back = back[N:N + h, N:N + w] / (N / HOP / 2) ** 2
-    if hair is not None:
-        back *= 1 - np.minimum(hair, 1)
     return np.clip(cleaned + back[..., None], 0, 255).astype(np.float32)

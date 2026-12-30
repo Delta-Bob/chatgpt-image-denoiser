@@ -3,13 +3,13 @@
 # requires-python = ">=3.9"
 # dependencies = ["pillow", "numpy", "opencv-python-headless"]
 # ///
-"""Remove the noise from GPT Image pictures and keep the detail: freckles, lashes, stitches, single hairs.
+"""Remove the noise from GPT Image pictures and keep the detail.
 
     uv run denoise.py picture.png
 
 Saves picture-denoised.png beside it; the original is never changed. Everything runs on this computer.
-Photos and photo-like pictures are recognised and cleaned gently, so skin keeps its pores (--photo 0 or 1 decides it
-by hand). A small AI finds the hair, so that knitting isn't taken for it; the cleaning itself is image math.
+Photos and other pictures full of fine texture are recognised and cleaned gently, so the texture stays (--photo 0 or 1
+decides it by hand). It is all image math, without AI.
 """
 import argparse, sys
 from pathlib import Path
@@ -18,6 +18,9 @@ import numpy as np
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 import picture_core as core
+from along import lines_back, noise_along
+from freckles import freckles
+from print_dots import dots_back
 
 
 MARK = "gpt-image-denoiser"
@@ -39,7 +42,7 @@ def even_out(a):
     return np.clip(core.unsmudge(a, core.SMUDGE), 0, 255).astype(np.float32)
 
 
-PHOTO = 14.0    # pictures scoring above this count as photos: drawings so far reach 10, photos start at 21
+PHOTO = 14.0    # pictures scoring above this count as photos: most drawings stay below 12, photos start at 20. A wrong guess here only cleans too little
 
 
 def photo_score(rgb, cleaned):
@@ -51,38 +54,17 @@ def photo_score(rgb, cleaned):
     return float(core.white_level(core.luma(rgb.astype(np.float32))) / max((slope < 0.15).mean(), 0.01) * soft)
 
 
-def even_hair(original, cleaned, textured=None):
-    """Take smears out of hair, keep every small mark.
-    `textured` is the picture before flat colour was evened out: knitting and hatching get their fine texture from it."""
-    import keep_detail as kd, strands
-    from find_hair import find_hair
-    from print_dots import dots_back
-    J = kd.freckles(original, cleaned)
-    try:        # knitting has the same texture as hair, so texture alone can't decide where to work
-        hair = np.maximum(strands.field(J), strands.strandlike(J)) * find_hair(original)
-    except (RuntimeError, OSError) as e:
-        print(f"couldn't look for hair ({e}); leaving it as it is")
-        hair = np.zeros(J.shape[:2], np.float32)
-    def crowded(a):     # 0-1: lines close together
-        x, y = (cv2.Sobel(kd.B(core.luma(a), 1.3), cv2.CV_32F, *o) / 8 for o in ((1, 0), (0, 1)))
-        return np.clip((kd.B((np.hypot(x, y) > 1.2).astype(np.float32), 7) - 0.6) / 0.2, 0, 1)
-
+def keep_detail(original, cleaned, textured=None):
+    """Take the last noise out along the drawing's lines, and put back every detail the cleaning lost.
+    `textured` is the picture before flat colour was evened out: crowded spots get their fine texture from it."""
+    a = freckles(original, cleaned)
+    noise = noise_along(a)
     if textured is not None:
-        lost = textured - J
-        J = J + (lost - kd.B(lost, 2.5)) * (crowded(J) * (1 - np.minimum(hair, 1)))[..., None]
-    out = J
-    if hair.max() > 0:      # only the part of the picture with hair in it, plus as far as any step looks
-        ys, xs = np.nonzero(hair > 0)
-        box = np.s_[max(0, ys.min() - 64):ys.max() + 65, max(0, xs.min() - 64):xs.max() + 65]
-        j, area = J[box], np.ascontiguousarray(hair[box])
-        dense = crowded(j)
-        part = strands.unpatch(strands.unsmear(j, area), area)      # short smears, then wide patches
-        part = kd.restore(j, kd.freckles(j, part), area * dense)    # among strands only bold marks come back this way
-        part = strands.lines_back(original[box], part, area)        # the strands themselves come back from the original
-        inside = (area > 0)[..., None]
-        out = J.copy()
-        out[box] = np.where(inside, part, j)
-    return dots_back(original, out, hair)
+        x, y = (cv2.Sobel(core.blur(core.luma(a), 1.3), cv2.CV_32F, *o) / 8 for o in ((1, 0), (0, 1)))
+        crowded = np.clip((core.blur((np.hypot(x, y) > 1.2).astype(np.float32), 7) - 0.6) / 0.2, 0, 1)      # lines close together
+        lost = textured - a
+        a = a + (lost - core.blur(lost, 2.5)) * crowded[..., None]
+    return dots_back(original, lines_back(original, a + noise))
 
 
 def main():
@@ -108,11 +90,11 @@ def main():
     # exact colours until the very end, then rounded once
     base = core.clean(rgb, 1.2, 1.0, True)[0]
     photo = photo_score(rgb, base) > PHOTO if a.photo is None else bool(a.photo)
-    if photo:       # the flattening for drawings would wipe out skin; half the cleaning takes the grain and leaves the pores
-        print("cleaning it gently, as a photo")
-        base = even_hair(rgb, core.clean(rgb, 0.6, 1.0, True)[0])
+    if photo:       # the flattening for drawings would wipe out fine texture; half the cleaning takes the grain and leaves it
+        print("cleaning gently, to keep its fine texture (--photo 0 cleans more)")
+        base = keep_detail(rgb, core.clean(rgb, 0.6, 1.0, True)[0])
     else:
-        base = even_hair(rgb, even_out(base), base)
+        base = keep_detail(rgb, even_out(base), base)
     out = Image.fromarray(np.concatenate([to_8bit(base[y:y + 128], y, 1) for y in range(0, len(base), 128)]))   # in strips, to save memory
     if im.getchannel("A").getextrema()[0] < 255:
         out.putalpha(im.getchannel("A"))

@@ -27,7 +27,7 @@ ALIKE_AREA = 18.0    # colours within this (0-255) may be the same area
 SMUDGE = 10.0        # strongest smudge that is removed completely
 OUTLINE = 0.4        # share of its strength a drawn shape gains from one pixel to the next at its outline
 LEVEL = 0.11         # a drawn area is level: its slope per pixel is below this share of its strength
-FOLLOW, STRAY = 40.0, 14.0  # how far to follow a strand to even it out, and the largest difference evened
+FOLLOW, STRAY = 40.0, 14.0  # how far to follow a line to even it out, and the largest difference evened
 RIM = 0.12           # beside a line, only tints weaker than this share of the line's contrast are smudges
 ROOMY = 8.0          # half the width, in pixels, from which a shape counts as an area of its own
 TILE = 24     # size of the areas in which grain strength is measured
@@ -127,7 +127,7 @@ def spread_near(x):
 
 
 def marks(left, base, need=4.6, floor=0.0, near=False):
-    """0-1 map of leftovers too strong to be grain: dots, hairs, thin strokes."""
+    """0-1 map of leftovers too strong to be grain: dots, thin strokes."""
     best = np.zeros(left.shape[:2], np.float32)
     m = left @ OPP.T
     for c, extra in ((0, 1), (1, 1.15), (2, 1.15)):
@@ -197,7 +197,7 @@ def even_far(a, step, width=1.0, protect=None, beside=True):
     lim = step * (1 + 1.6 * cv2.resize(stairs, (w, h), interpolation=cv2.INTER_LINEAR))
     left = a - up
     keep = np.clip((np.abs(blur(left, 0.6 * width)).max(2) / lim - 1) / 0.5, 0, 1)
-    # dot shading, hatching and knit cancel out when blurred, so judge them by how strong they are
+    # dot shading, hatching and weaves cancel out when blurred, so judge them by how strong they are
     rough = np.sqrt(blur((left ** 2).mean(2), 1.6 * width)) / (lim * 0.9)
     keep = np.maximum(keep, np.clip((rough - 1) / 0.4, 0, 1))
     keep = cv2.dilate(keep, np.ones((3, 3)))
@@ -222,7 +222,7 @@ def even(a, step, width=1.0, protect=None, beside=True, grain=0.0):
         # where a mark was found, less is needed to keep it; not nothing, or stray grain beside lines would stay too
         need = limit * (1 - TRUSTED * protect) if protect is not None else limit
         keep = np.clip(np.abs(blur(left, 0.6 * width)).max(2) / need * 2 - 1, 0, 1)
-        # knit, brushwork and fine hair are dense and stronger than grain can be
+        # weaves, brushwork and close lines are dense and stronger than grain can be
         keep = np.maximum(keep, np.clip(np.sqrt(blur((left ** 2).mean(2), 1.6 * width)) / (DENSE * grain) * 2 - 1, 0, 1))
         near = near + left * blur(cv2.dilate(keep, np.ones((3, 3))), 0.5 * width)[..., None]
     r = np.ones((int(LINE * width) * 2 + 1,) * 2, np.uint8)
@@ -259,7 +259,7 @@ def flow(a, maps):
 
 
 def soft_focus(a, width=1.0):
-    """0-1 map of places shaded softly on purpose: photo skin, blurred backgrounds. They are full of slopes that are
+    """0-1 map of places shaded softly on purpose: photos, blurred backgrounds. They are full of slopes that are
     neither flat nor crisp. Flat drawn colour has hardly any, even when it is noisy."""
     slopes = [cv2.Sobel(a, cv2.CV_32F, *o) / 8 * width for o in ((1, 0), (0, 1))]
     d = np.maximum(*[np.abs(v).max(2) for v in slopes])
@@ -311,7 +311,7 @@ def uncloud(a, most=None, width=1.0):
 
 def home_colour(a, width=1.0):
     """The colour of the drawn area each pixel belongs to, with its slope, judged from similar colours around it.
-    Looking past lines matters: a gap between two strands can be smudged all over, but the sky beyond is not."""
+    Looking past lines matters: a gap between two lines can be smudged all over, but the sky beyond is not."""
     h, w = a.shape[:2]
     reach = AROUND * width
     def scatter(n):                                   # evenly scattered spots in a disc
@@ -411,7 +411,7 @@ def unsmudge(a, most=None, width=1.0):
 
 
 def along(a, where, width=1.0):
-    """Even out colour along lines and thin strands. The rim of a line looks the same all along it; a smudge on it
+    """Even out colour along lines, thin ones too. The rim of a line looks the same all along it; a smudge on it
     comes and goes. Only small differences are averaged, so ends, crossings and drawn shading stay."""
     a = a.astype(np.float32)
     T, sure, _ = direction(luma(a), FINE * width, 2 * width)
@@ -431,7 +431,7 @@ def along(a, where, width=1.0):
             x, y = x + d[:, 0] * step, y + d[:, 1] * step
             now = sample(a, x, y, cv2.INTER_CUBIC)
             like = np.maximum(1 - (np.abs(now - here).max(1, keepdims=True) / STRAY) ** 2, 0) ** 2
-            open_ = open_ * np.minimum(0.5 + like, 1)      # once the path has left the strand it doesn't count
+            open_ = open_ * np.minimum(0.5 + like, 1)      # once the path has left the line it doesn't count
             k = like * open_ * float(np.exp(-0.5 * (i * 4.0 / FOLLOW) ** 2))
             tot += now * k; wt += k
     out = a.copy()
