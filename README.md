@@ -1,8 +1,8 @@
 # GPT Image denoiser
 
-Takes the blotchy noise out of pictures made with GPT Image, and keeps the detail: freckles, lashes, stitches, printed dots and single hairs.
+Removes the noise from pictures made with GPT Image, and keeps the detail: freckles, lashes, stitches, printed dots and single hairs.
 
-GPT Image often leaves uneven, smudgy patches in areas that should be smooth, such as skin, sky and hair. Ordinary noise removers blur the fine detail away along with them. This one looks for the detail first and puts back whatever the cleaning lost.
+GPT Image often leaves noise in areas that should be smooth, such as skin, sky and hair. Ordinary denoisers blur the fine detail away along with it. This one looks for the detail first and puts back whatever the cleaning lost.
 
 ## Use it
 
@@ -20,10 +20,10 @@ It decides by itself whether a picture is a drawing or a photo. If it guesses wr
 
 ## What to expect
 
-- **Drawings and anime:** blotches in skin, sky and other flat colour mostly go away.
-- **Hair:** the blotches get weaker but don't disappear. Going further damages single strands.
+- **Drawings and anime:** noise in skin, sky and other flat colour mostly goes away.
+- **Hair:** the noise gets weaker but doesn't disappear. Going further damages single strands.
 - **Knitting and other busy texture:** mostly left as it is.
-- **Photos:** only cleaned gently, so skin keeps its pores. Some blotches stay.
+- **Photos:** only cleaned gently, so skin keeps its pores. Some noise stays.
 
 It was tuned on a small set of pictures, mostly anime-style portraits, so other kinds may come out less well.
 

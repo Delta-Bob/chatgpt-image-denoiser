@@ -3,7 +3,7 @@
 # requires-python = ">=3.9"
 # dependencies = ["pillow", "numpy", "opencv-python-headless"]
 # ///
-"""Take the blotchy noise out of GPT Image pictures and keep the detail: freckles, lashes, stitches, single hairs.
+"""Remove the noise from GPT Image pictures and keep the detail: freckles, lashes, stitches, single hairs.
 
     uv run denoise.py picture.png
 
@@ -32,7 +32,7 @@ def to_8bit(a, top=0, scatter=0.5):
     return np.clip(np.floor(a + 0.5 + (dots - 0.5) * scatter), 0, 255).astype(np.uint8)
 
 
-def unblotch(a):
+def even_out(a):
     """Even out clouds and smudges in flat colour and soft shading; nothing is rounded, or fine stripes would form."""
     a = core.even(a.astype(np.float32), 3.0)
     a = core.uncloud(a, core.CLOUD)
@@ -53,7 +53,7 @@ def photo_score(rgb, cleaned):
 
 def even_hair(original, cleaned, textured=None):
     """Take smears out of hair, keep every small mark.
-    `textured` is the picture before blotches were evened out: knitting and hatching get their fine texture from it."""
+    `textured` is the picture before flat colour was evened out: knitting and hatching get their fine texture from it."""
     import keep_detail as kd, strands
     from find_hair import find_hair
     from print_dots import dots_back
@@ -86,7 +86,7 @@ def even_hair(original, cleaned, textured=None):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Take the blotchy noise out of a picture and keep its detail.")
+    p = argparse.ArgumentParser(description="Remove the noise from a picture and keep its detail.")
     p.add_argument("file", type=Path)
     p.add_argument("--photo", type=int, choices=(0, 1), help="1 = treat as a photo, 0 = as a drawing (default: decide by itself)")
     p.add_argument("-o", "--output", type=Path, help="name of the result (default: picture-denoised.png)")
@@ -112,7 +112,7 @@ def main():
         print("cleaning it gently, as a photo")
         base = even_hair(rgb, core.clean(rgb, 0.6, 1.0, True)[0])
     else:
-        base = even_hair(rgb, unblotch(base), base)
+        base = even_hair(rgb, even_out(base), base)
     out = Image.fromarray(np.concatenate([to_8bit(base[y:y + 128], y, 1) for y in range(0, len(base), 128)]))   # in strips, to save memory
     if im.getchannel("A").getextrema()[0] < 255:
         out.putalpha(im.getchannel("A"))

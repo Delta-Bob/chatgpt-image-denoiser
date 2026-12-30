@@ -1,4 +1,4 @@
-"""Shared picture maths: grain removal that keeps real marks, and evening out blotches."""
+"""Shared picture maths: grain removal that keeps real marks, and evening out flat colour."""
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import ctypes
@@ -169,7 +169,7 @@ def luma(a):
 
 
 def even_far(a, step, width=1.0, protect=None, beside=True):
-    """Replace faint unevenness (leftover blotches, colour steps) by smooth shading."""
+    """Replace faint unevenness (leftover noise, colour steps) by smooth shading."""
     f = 4 if min(a.shape[:2]) >= 64 else 1
     h, w = a.shape[:2]
     small = cv2.resize(a, (max(w // f, 1), max(h // f, 1)), interpolation=cv2.INTER_AREA)
@@ -260,7 +260,7 @@ def flow(a, maps):
 
 def soft_focus(a, width=1.0):
     """0-1 map of places shaded softly on purpose: photo skin, blurred backgrounds. They are full of slopes that are
-    neither flat nor crisp. Flat drawn colour has hardly any, even when it is blotchy."""
+    neither flat nor crisp. Flat drawn colour has hardly any, even when it is noisy."""
     slopes = [cv2.Sobel(a, cv2.CV_32F, *o) / 8 * width for o in ((1, 0), (0, 1))]
     d = np.maximum(*[np.abs(v).max(2) for v in slopes])
     near = cv2.dilate(d, np.ones((int(2 * width) * 2 + 1,) * 2, np.uint8))
@@ -290,7 +290,7 @@ def slope_fit(a, wall, reach):
 
 
 def uncloud(a, most=None, width=1.0):
-    """Remove the soft blotches GPT leaves in areas of one colour. A drawn edge is crisp; a blotch fades in and out.
+    """Remove the soft noise GPT leaves in areas of one colour. A drawn edge is crisp; noise fades in and out.
     So colour may spread across gentle changes and stops at crisp ones. Wide gradients stay, and so do small marks."""
     most = CLOUD if most is None else most
     drawn = 1 - soft_focus(a, width)[..., None]
