@@ -2,7 +2,9 @@
 
 Removes the grainy noise that ChatGPT leaves in its images, most visible in skies, skin, hair and dark areas. Detail is kept, and it doesn't use AI, so nothing gets redrawn.
 
-![A street lamp against an evening sky, before and after: the grainy noise in the sky is gone and the thin wires are still there](before-after.png)
+![A cloud in a blue sky, before and after: the grainy noise in the sky is gone and the edge of the cloud is still sharp](before-after.png)
+
+A close-up of a picture straight from GPT Image, cleaned with `--photo 0`.
 
 ## Use it
 
