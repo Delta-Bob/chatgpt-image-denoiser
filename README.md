@@ -1,4 +1,4 @@
-# GPT Image denoiser
+# ChatGPT image denoiser
 
 Removes the grainy noise that ChatGPT leaves in its images, most visible in skies, skin, hair and dark areas. Detail is kept, and it doesn't use AI, so nothing gets redrawn.
 
@@ -11,8 +11,8 @@ A close-up of a picture straight from GPT Image, cleaned with `--photo 0`.
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```
-git clone https://github.com/Delta-Bob/gpt-image-denoiser
-cd gpt-image-denoiser
+git clone https://github.com/Delta-Bob/chatgpt-image-denoiser
+cd chatgpt-image-denoiser
 uv run denoise.py picture.png
 ```
 
