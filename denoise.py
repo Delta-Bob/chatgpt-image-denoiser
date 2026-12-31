@@ -26,13 +26,25 @@ from print_dots import dots_back
 MARK = "gpt-image-denoiser"
 
 
-def to_8bit(a, top=0, scatter=0.5):
-    """Round to whole colour values, scattering the ones near the middle between two so gradients don't form steps.
-    More `scatter` (up to 1) hides steps better but adds a faint dot texture; each colour gets its own pattern."""
-    h, w = a.shape[:2]
-    y, x = np.mgrid[top:top + h, 0:w]
-    dots = np.dstack([(52.9829189 * ((0.06711056 * (x + o) + 0.00583715 * (y + 2 * o)) % 1)) % 1 for o in (0, 37, 71)])
-    return np.clip(np.floor(a + 0.5 + (dots - 0.5) * scatter), 0, 255).astype(np.uint8)
+def blue_noise(n=256):
+    """An n x n tile of values from 0 to 1 that are scattered evenly but without any pattern or direction."""
+    a = np.random.default_rng(1).random((n, n))
+    f = np.fft.fftfreq(n)
+    keep = 1 - np.exp(-(f[:, None] ** 2 + f[None] ** 2) / (2 * 0.25 ** 2))      # fine grain stays, wider clumps go
+    for _ in range(12):
+        a = np.fft.ifft2(np.fft.fft2(a - 0.5) * keep).real
+        order = np.empty(n * n); order[np.argsort(a, None)] = np.arange(n * n)
+        a = ((order + 0.5) / (n * n)).reshape(n, n)
+    return a.astype(np.float32)
+
+
+def to_8bit(a, grain, top=0):
+    """Round to whole colour values, scattered by `grain` (a tile of blue noise) so soft gradients don't form steps.
+    `top` is the row where this strip starts; each colour gets its own part of the tile."""
+    n = len(grain)
+    y, x = np.arange(top, top + a.shape[0])[:, None], np.arange(a.shape[1])[None]
+    dots = np.dstack([grain[(y + 2 * o) % n, (x + o) % n] for o in (0, 37, 71)])
+    return np.clip(np.floor(a + dots), 0, 255).astype(np.uint8)
 
 
 def even_out(a):
@@ -98,7 +110,8 @@ def main():
         base = keep_detail(rgb, core.clean(rgb, 0.6, 1.0, True)[0], gentle=a.gentle)
     else:
         base = keep_detail(rgb, even_out(base), base, a.gentle)
-    out = Image.fromarray(np.concatenate([to_8bit(base[y:y + 128], y, 1) for y in range(0, len(base), 128)]))   # in strips, to save memory
+    grain = blue_noise()
+    out = Image.fromarray(np.concatenate([to_8bit(base[y:y + 128], grain, y) for y in range(0, len(base), 128)]))   # in strips, to save memory
     if im.getchannel("A").getextrema()[0] < 255:
         out.putalpha(im.getchannel("A"))
     note = PngInfo(); note.add_text("Software", MARK)
