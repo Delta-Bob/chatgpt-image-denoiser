@@ -2,6 +2,8 @@
 
 Removes the grainy noise that ChatGPT leaves in its images, most visible in skies, skin, hair and dark areas. Detail is kept, and it doesn't use AI, so nothing gets redrawn.
 
+![A fox against an evening sky, before and after: the grainy noise in the sky is gone and the whiskers are still there](before-after.png)
+
 ## Use it
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
