@@ -8,6 +8,12 @@ TURN=.82     # cosine of the angle from which a thin line counts as crossing the
 REPEAT=1.2   # a bump must stand out this much from the other unevenness along the line, or it is a pattern
 THIN,LONG=4.0,14
 BUSY,CROSS,CRISP,SOFT=.45,6,.3,.4
+def middle(rows):
+    """The median of an even number of rows. Comparing whole rows at once is much faster than np.median."""
+    r=list(rows);n=len(r)
+    for turn in range(n):       # odd-even sorting: neighbours swap until all are in order
+        for i in range(turn%2,n-1,2):r[i],r[i+1]=np.minimum(r[i],r[i+1]),np.maximum(r[i],r[i+1])
+    return (r[n//2-1]+r[n//2])/2
 def without_bumps(a,mask):
     """`a` with short bumps along its lines evened out where `mask` (0-1) allows it."""
     reach,step,tol=REACH,STEP,TOL
@@ -32,9 +38,9 @@ def without_bumps(a,mask):
                     m=core.sample(T,x+d[:,0]*step/2,y+d[:,1]*step/2);m*=np.where((m*d).sum(1)<0,-1,1)[:,None]
                     d=(m/(np.sqrt((m**2).sum(1))[:,None]+1e-6)).astype(np.float32);x,y=x+d[:,0]*step,y+d[:,1]*step
                     P[j]=core.sample(a,x,y)
-                med.append(np.median(P,0));gl.append(np.abs(core.luma(P)-core.luma(med[-1])))
+                med.append(middle(P));gl.append(np.abs(core.luma(P)-core.luma(med[-1])))
             lo,hi=np.minimum(*med)-tol,np.maximum(*med)+tol;e=np.clip(here,lo,hi)-here
-            odd=np.median(np.concatenate(gl),0)
+            odd=middle(np.concatenate(gl))
             w=mask[yy,xx]*np.clip((sure[yy,xx]-SURE)/.15,0,1)
             if REPEAT:w=w*np.clip((np.abs(e).max(1)+tol)/(REPEAT*odd+.5)-.5,0,1)
             D[yy,xx]=e*w[:,None]

@@ -10,7 +10,7 @@ A close-up of a picture straight from GPT Image, cleaned with `--photo 0`.
 
 **[Try it in your browser](https://delta-bob.github.io/chatgpt-image-denoiser/)**. There's nothing to install, and your pictures stay on your computer.
 
-It's several times faster if you run it yourself. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+It's about three times faster if you run it yourself. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```
 git clone https://github.com/Delta-Bob/chatgpt-image-denoiser

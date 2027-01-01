@@ -1,4 +1,5 @@
 """Shared picture maths: grain removal that keeps real marks, and evening out flat colour."""
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import cv2
 import ctypes
@@ -42,10 +43,14 @@ if sys.platform == "linux":       # there, every thread hoards the memory it has
 
 def in_order(job, items, n=4):
     """Run jobs a few at a time and hand back results in order, so little memory is held."""
-    items = list(items)
     with ThreadPoolExecutor(n) as pool:
-        for i in range(0, len(items), n):
-            yield from pool.map(job, items[i:i + n])
+        running = deque()
+        for item in items:
+            if len(running) == n:
+                yield running.popleft().result()
+            running.append(pool.submit(job, item))
+        while running:
+            yield running.popleft().result()
 
 
 def white_level(g):
@@ -56,6 +61,19 @@ def white_level(g):
     return float(min(out))
 
 
+def transform(p, back=False):
+    """The cosine transform of a list of 8x8 patches, or back again."""
+    return p @ (D2 if back else D2.T)
+
+
+def transform_small(p, back=False):
+    """The same, rows first and then columns: less work, but only faster where matrix products are slow, as in browsers."""
+    m = np.ascontiguousarray(_d if back else _d.T)
+    for _ in range(2):
+        p = cv2.gemm(np.ascontiguousarray(p).reshape(-1, 8), m, 1, None, 0).reshape(-1, 8, 8).transpose(0, 2, 1)
+    return p.reshape(-1, 64)
+
+
 def patches(g):
     v = np.lib.stride_tricks.sliding_window_view(g, (8, 8))[::STEP, ::STEP]
     return v.reshape(-1, 64), v.shape[:2]
@@ -63,7 +81,8 @@ def patches(g):
 
 def grain_shape(chan):
     """Typical grain in each of the 64 frequencies, learned from the calmest patches."""
-    p = np.lib.stride_tricks.sliding_window_view(chan, (8, 8))[::5, ::5].reshape(-1, 64) @ D2.T
+    p = np.lib.stride_tricks.sliding_window_view(chan, (8, 8))[::5, ::5].reshape(-1, 64)
+    p = transform(p)
     p = p[np.argsort((p[:, [1, 2, 8, 9, 16]] ** 2).sum(1))[:max(200, len(p) // 4)]]
     s = np.sqrt(np.median(p ** 2, 0)) / 0.6745
     w = white_level(chan)
@@ -85,15 +104,15 @@ def degrain(rgb, strength=1.0):
             cut = slice(y, min(y + rows + 6, H))
             C, shape = [], None
             for c in range(3):
-                p, shape = patches(a[cut, :, c]); q = p @ D2.T
+                p, shape = patches(a[cut, :, c]); q = transform(p)
                 if pilot is None:
                     g = (np.abs(q) > 2.7 * S[c]).astype(np.float32)
                 else:
-                    b = (patches(pilot[cut, :, c])[0] @ D2.T) ** 2; g = b / (b + S[c] ** 2)
+                    b = transform(patches(pilot[cut, :, c])[0]) ** 2; g = b / (b + S[c] ** 2)
                 g[:, 0] = 1
                 C.append((q * g, (g ** 2).sum(1)))
             wt = 1 / sum(e for _, e in C)
-            R = np.stack([(q * wt[:, None]) @ D2 for q, _ in C], -1).reshape(*shape, 8, 8, 3)
+            R = np.stack([transform(q * wt[:, None], True) for q, _ in C], -1).reshape(*shape, 8, 8, 3)
             wt = wt.reshape(*shape, 1); ny, nx = shape
             acc = np.zeros((2 * ny + 6, W, 3), np.float32); den = np.zeros((2 * ny + 6, W, 1), np.float32)
             for i in range(8):
@@ -249,11 +268,10 @@ def flow(a, maps):
     for pair in maps:
         for axis in (1, 0):
             v = (a if axis == 0 else a.transpose(1, 0, 2)).copy()
-            w = pair[axis]
-            for y in range(1, len(v)):
-                v[y] += w[y - 1] * (v[y - 1] - v[y])
-            for y in range(len(v) - 2, -1, -1):
-                v[y] += w[y] * (v[y + 1] - v[y])
+            rows, walls, t = list(v), list(pair[axis]), np.empty_like(v[0])      # lists and one spare row: these loops are long
+            for there in (1, -1):
+                for last, now, w in zip(rows[::there], rows[::there][1:], walls[::there]):
+                    np.subtract(last, now, out=t); np.multiply(t, w, out=t); np.add(now, t, out=now)
             a = v if axis == 0 else v.transpose(1, 0, 2)
     return a
 
@@ -333,7 +351,7 @@ def home_colour(a, width=1.0):
         flat, down, side = (np.zeros((4,) + size, np.float32) for _ in range(3))      # sums of weight and colour: plain, by row, by column
         bent = np.zeros((3,) + size, np.float32)
         v, vv, t = np.empty((3,) + size, np.float32), np.empty((3,) + size, np.float32), np.empty(size, np.float32)
-        part, k = np.empty((4,) + size, np.float32), np.empty((4,) + size, np.float32)
+        part = np.empty((4,) + size, np.float32)
         for dy, dx in spots:
             q = np.s_[y0 + pad + dy:y1 + pad + dy, pad + dx:pad + dx + w]
             np.subtract(planes[(slice(None),) + q], g3, out=v); np.multiply(v, v, out=vv)
@@ -342,10 +360,10 @@ def home_colour(a, width=1.0):
             u, z = dy / reach, dx / reach
             part[0] = t; np.multiply(v, t, out=part[1:])
             flat += part
-            np.multiply(part, u, out=k); down += k
-            np.multiply(part, z, out=k); side += k
+            for i, p in enumerate(part):
+                cv2.scaleAdd(p, u, down[i], down[i]); cv2.scaleAdd(p, z, side[i], side[i])
             for i, f in enumerate((u * u, z * z, u * z)):
-                np.multiply(t, f, out=k[0]); bent[i] += k[0]
+                cv2.scaleAdd(t, f, bent[i], bent[i])
         m = [flat[0], down[0], side[0], *bent, *flat[1:], *down[1:], *side[1:]]
         n = m[0] + 1e-6
         u, z = m[1] / n, m[2] / n
