@@ -32,7 +32,9 @@ def spectrum(squares):
 
 
 def squares(a, hop):
-    return np.lib.stride_tricks.sliding_window_view(a, (N, N))[::hop, ::hop]
+    """Row by row: in a browser, a view of all squares at once counts as too big."""
+    for y in range(0, len(a) - N + 1, hop):
+        yield np.lib.stride_tricks.sliding_window_view(a[y:y + N], (N, N))[0, ::hop]
 
 
 def find_dots(g):

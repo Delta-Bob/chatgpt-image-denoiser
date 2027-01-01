@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatGPT image denoiser</title>
+<meta name="description" content="Remove the grainy noise from ChatGPT images and keep the detail. Free, and your pictures stay on your computer.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231d56ad'/%3E%3Cpath d='M3 4h1v1H3zM6 3h1v1H6zM4 7h1v1H4zM6 10h1v1H6zM3 12h1v1H3z' fill='%23fff'/%3E%3Cpath d='M8 0h1v16H8z' fill='%23fff'/%3E%3C/svg%3E">
+<meta property="og:title" content="ChatGPT image denoiser">
+<meta property="og:description" content="Remove the grainy noise from ChatGPT images and keep the detail.">
+<meta property="og:image" content="https://delta-bob.github.io/chatgpt-image-denoiser/before-after.png">
+<style>
+:root { color-scheme: light dark; --bg: light-dark(#f7f7f5, #161719); --card: light-dark(#fff, #1f2124); --text: light-dark(#1b1c1e, #ececea); --soft: light-dark(#5d6066, #a3a6ad); --line: light-dark(#d5d6d8, #3a3d42); --main: light-dark(#1d56ad, #82aef5); --on-main: light-dark(#fff, #10203a); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 40px 16px 64px; }
+h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.2; }
+p { margin: 0 0 20px; color: var(--soft); }
+a { color: var(--main); }
+[hidden] { display: none !important; }
+#drop { display: block; padding: 56px 16px; border: 2px dashed var(--line); border-radius: 12px; background: var(--card); text-align: center; cursor: pointer; }
+#drop:hover, #drop.over, #drop:focus-within { border-color: var(--main); }
+#drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+#drop b { display: block; font-size: 20px; }
+#drop span { color: var(--soft); }
+.row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin: 16px 0; }
+button, .button, select { font: inherit; color: inherit; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
+.button { display: inline-flex; align-items: center; text-decoration: none; background: var(--main); color: var(--on-main); border-color: transparent; font-weight: 600; }
+:focus-visible { outline: 3px solid var(--main); outline-offset: 2px; }
+#status { min-height: 26px; margin: 16px 0; color: var(--text); }
+#view { position: relative; overflow: auto; max-height: 75vh; border-radius: 12px; background: var(--card); }
+#stack { position: relative; width: 100%; }
+#stack.close { width: 300%; }
+#stack img { display: block; width: 100%; }
+#before { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--at, 50%)) 0 0); }
+#stack::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--at, 50%); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 3px #000; }
+#slide { flex: 1 1 200px; min-height: 44px; accent-color: var(--main); }
+footer { margin-top: 40px; color: var(--soft); font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+<h1>ChatGPT image denoiser</h1>
+<p>Removes the grainy noise from ChatGPT images and keeps the detail. Your pictures stay on your computer. It takes one to two minutes per picture, and longer on a slow computer or phone.</p>
+
+<label id="drop">
+  <input type="file" id="file" accept="image/png,image/jpeg,image/webp">
+  <b>Choose a picture</b>
+  <span>or drop it here</span>
+</label>
+
+<div class="row">
+  <label for="kind">Cleaning</label>
+  <select id="kind">
+    <option value="">Automatic</option>
+    <option value="0">Strong, for drawings</option>
+    <option value="1">Gentle, for photos</option>
+  </select>
+</div>
+
+<div id="status" role="status"></div>
+
+<section id="result" hidden>
+  <div id="view" tabindex="0" aria-label="Before and after"><div id="stack">
+    <img id="after" alt="Your picture after cleaning">
+    <img id="before" alt="Your picture before cleaning">
+  </div></div>
+  <div class="row">
+    <span>Before</span>
+    <input type="range" id="slide" min="0" max="100" value="50" aria-label="How much of the original to show">
+    <span>After</span>
+    <button id="zoom" type="button" aria-pressed="false">Zoom in</button>
+    <a id="save" class="button">Download</a>
+  </div>
+</section>
+
+<footer>Free and open source, without AI. <a href="https://github.com/Delta-Bob/chatgpt-image-denoiser">See it on GitHub</a>, where you can also get the faster version for your computer. Not connected to OpenAI.</footer>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const say = (text) => { $("status").textContent = text; };
+let worker, loaded = false, busy = false, current = null, clock = 0, urls = [];
+
+function start() {
+  worker = new Worker("worker.js", { type: "module" });
+  worker.onerror = () => failed("The tool could not start. Try a newer browser.");
+  worker.onmessage = ({ data }) => {
+    if (data.type === "ready") { loaded = true; if (!busy) say(""); }
+    if (data.type === "failed") failed("The tool could not be downloaded. Check your connection and reload the page.");
+    if (data.type === "error") { stop(); say(friendly(data.message)); if (data.detail) { console.error(data.detail); worker.terminate(); loaded = false; start(); } }
+    if (data.type === "done") show(new Blob([data.bytes], { type: "image/png" }));
+  };
+}
+// the Python tool's own messages are written for the command line
+const friendly = (m) => m.startsWith("this picture was already cleaned") ? "This picture was already cleaned. Use the original from ChatGPT." : m.startsWith("this is for still") ? "Animations don't work here. Use a still picture." : m;
+function failed(text) { stop(); say(text); }
+function stop() { busy = false; clearInterval(clock); $("kind").disabled = $("file").disabled = false; }
+
+async function clean(file) {
+  if (busy || !file) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return say("Use a PNG, JPEG or WebP picture.");
+  const size = await createImageBitmap(file).then((b) => b.width * b.height, () => 0);
+  if (!size) return say("This picture could not be opened.");
+  if (size > 8e6) return say("This picture is too big for the browser. Use the original size from ChatGPT, or the version for your computer.");
+  if (busy) return;
+  busy = true; current = file; $("result").hidden = true;
+  $("kind").disabled = $("file").disabled = true;
+  const began = Date.now();
+  const tick = () => say(`${loaded ? "Cleaning" : "Getting ready (only slow the first time)"}… ${Math.round((Date.now() - began) / 1000)} s`);
+  tick(); clock = setInterval(tick, 1000);
+  const bytes = await file.arrayBuffer();
+  worker.postMessage({ bytes, options: $("kind").value ? ["--photo", $("kind").value] : [] }, [bytes]);
+}
+
+function show(blob) {
+  stop();
+  urls.forEach(URL.revokeObjectURL);
+  urls = [URL.createObjectURL(current), URL.createObjectURL(blob)];
+  $("before").src = urls[0]; $("after").src = $("save").href = urls[1];
+  $("save").download = current.name.replace(/\.[^.]+$/, "") + "-denoised.png";
+  $("result").hidden = false;
+  split();
+  say("Done. If too much noise is left, choose strong cleaning. If detail got lost, choose gentle.");
+}
+
+$("file").onchange = (e) => { clean(e.target.files[0]); e.target.value = ""; };
+$("kind").onchange = () => { if (current) clean(current); };
+function split() {       // the line follows the part that is in view, also when zoomed in
+  const v = $("view");
+  $("stack").style.setProperty("--at", v.scrollLeft + v.clientWidth * $("slide").value / 100 + "px");
+}
+$("slide").oninput = $("view").onscroll = window.onresize = split;
+$("zoom").onclick = () => {
+  const v = $("view"), close = $("stack").classList.toggle("close");
+  $("zoom").setAttribute("aria-pressed", close); $("zoom").textContent = close ? "Zoom out" : "Zoom in";
+  v.scrollLeft = (v.scrollWidth - v.clientWidth) / 2; v.scrollTop = (v.scrollHeight - v.clientHeight) / 2;
+  split();
+};
+addEventListener("dragover", (e) => { e.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", () => $("drop").classList.remove("over"));
+addEventListener("drop", (e) => { e.preventDefault(); $("drop").classList.remove("over"); clean(e.dataTransfer.files[0]); });
+start();
+</script>
+</body>
+</html>
